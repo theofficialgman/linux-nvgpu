@@ -1,7 +1,7 @@
 /*
  * GV11b GPU GR
  *
- * Copyright (c) 2016-2022, NVIDIA CORPORATION.  All rights reserved.
+ * Copyright (c) 2016-2026, NVIDIA CORPORATION.  All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),
@@ -781,8 +781,8 @@ static void gv11b_gr_sm_stop_trigger_enable(struct gk20a *g)
 					gr_gpc0_tpc0_sm0_dbgr_control0_r() + offset);
 				dbgr_control0 |=
 					gr_gpc0_tpc0_sm0_dbgr_control0_stop_trigger_enable_f();
-				nvgpu_writel(g,
-					gr_gpc0_tpc0_sm0_dbgr_control0_r() + offset, dbgr_control0);
+				nvgpu_writel(g, nvgpu_safe_add_u32(gr_gpc0_tpc0_sm0_dbgr_control0_r(), offset),
+					dbgr_control0);
 				nvgpu_log(g, gpu_dbg_intr | gpu_dbg_gpu_dbg,
 					"gpc(%d) tpc(%d) sm(%d) assert stop trigger "
 					"dbgr_control0: 0x%08x, "
@@ -2056,10 +2056,21 @@ int gr_gv11b_create_priv_addr_table(struct gk20a *g,
 	} else if ((addr_type == CTXSW_ADDR_TYPE_FBP) &&
 		   ((broadcast_flags & PRI_BROADCAST_FLAGS_PMM_FBPS) != 0U)) {
 		u32 domain_start;
+		u32 result = 0;
 
-		domain_start = (addr -
-			(NV_PERF_PMMFBP_FBPS + PRI_PMMS_ADDR_MASK(addr)))/
-			perf_pmmgpc_perdomain_offset_v();
+		if (nvgpu_safe_add_u32_return(NV_PERF_PMMFBP_FBPS,
+						PRI_PMMS_ADDR_MASK(addr), &result) == false) {
+			nvgpu_err(g, "Buffer overflow");
+			return -EOVERFLOW;
+		}
+
+		if (nvgpu_safe_sub_u32_return(addr, result, &result)  == false) {
+			nvgpu_err(g, "Buffer overflow");
+			return -EOVERFLOW;
+		}
+
+		domain_start = result / perf_pmmgpc_perdomain_offset_v();
+
 		gr_gv11b_split_pmm_fbp_broadcast_address(g,
 			PRI_PMMS_ADDR_MASK(addr),
 			priv_addr_table, &t,
