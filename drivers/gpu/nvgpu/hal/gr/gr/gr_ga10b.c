@@ -1,7 +1,7 @@
 /*
  * GA10b GPU GR
  *
- * Copyright (c) 2020-2022, NVIDIA CORPORATION.  All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION.  All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),
@@ -535,6 +535,7 @@ int gr_ga10b_create_priv_addr_table(struct gk20a *g,
 	u32 gpc_num = 0U, tpc_num = 0U, ppc_num = 0U, be_num = 0U;
 	u32 broadcast_flags = 0U;
 	u32 t;
+	u32 ltc_shared_base;
 	int err;
 
 	t = 0U;
@@ -559,8 +560,13 @@ int gr_ga10b_create_priv_addr_table(struct gk20a *g,
 		if (broadcast_flags & PRI_BROADCAST_FLAGS_LTCS) {
 			priv_addr_table[t++] = addr;
 		} else {
-			priv_addr_table[t++] =
-				g->ops.ltc.pri_shared_addr(g, addr);
+			err = g->ops.ltc.pri_shared_addr(g, addr, &ltc_shared_base);
+			if (err != 0) {
+				nvgpu_err(g, "failed to fetch ltc shared base address");
+				return err;
+			}
+
+			priv_addr_table[t++] = ltc_shared_base;
 		}
 		*num_registers = t;
 		return 0;

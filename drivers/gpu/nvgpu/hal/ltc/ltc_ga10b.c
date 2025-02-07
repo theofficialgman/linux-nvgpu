@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020-2021, NVIDIA CORPORATION.  All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION.  All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),
@@ -69,7 +69,7 @@ void ga10b_ltc_set_zbc_depth_entry(struct gk20a *g, u32 depth_val, u32 index)
 #endif
 
 #ifdef CONFIG_NVGPU_DEBUGGER
-u32 ga10b_ltc_pri_shared_addr(struct gk20a *g, u32 addr)
+int ga10b_ltc_pri_shared_addr(struct gk20a *g, u32 addr, u32 *ltc_shared_addr)
 {
 	u32 ltc_stride = nvgpu_get_litter_value(g, GPU_LIT_LTC_STRIDE);
 	u32 lts_stride = nvgpu_get_litter_value(g, GPU_LIT_LTS_STRIDE);
@@ -79,6 +79,11 @@ u32 ga10b_ltc_pri_shared_addr(struct gk20a *g, u32 addr)
 	u32 ltc_addr = addr & ltc_addr_mask;
 	u32 lts_addr = ltc_addr & lts_addr_mask;
 
-	return ltc_shared_base + lts_addr;
+	if (nvgpu_safe_add_u32_return(ltc_shared_base, lts_addr, ltc_shared_addr) == false) {
+		nvgpu_err(g, "buffer overflow");
+		return -EOVERFLOW;
+	}
+
+	return 0;
 }
 #endif

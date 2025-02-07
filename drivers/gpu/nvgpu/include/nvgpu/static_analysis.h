@@ -413,24 +413,69 @@ static inline s32 nvgpu_safe_sub_s32(s32 si_a, s32 si_b)
 }
 
 /**
- * @brief Subtract two u64 values and check for underflow.
+ * @brief Subtracts two unsigned 64-bit integers and checks for underflow.
  *
- * @param ul_a [in]	Value of minuend.
- * @param ul_b [in]	Value of subtrahend.
+ * @param ul_a   [in]	The minuend in the subtraction.
+ * @param ul_b   [in]	The subtrahend in the subtraction.
+ * @param result [out]	The result of the subtraction if no underflow occurs.
  *
- * Subtracts \a ul_b from \a ul_a unless the result will underflow a u64
- * (unsigned 64 bit). If \a ul_a is less than \a ul_b then result would
- * underflow so call #BUG().
+ * This function subtracts the second unsigned 64-bit integer from the first and
+ * checks if the subtraction results in an underflow. If no underflow occurs, the
+ * result is stored in the output parameter and the function returns true. If an
+ * underflow occurs, the function returns false and the output parameter is not
+ * modified.
  *
- * @return If no overflow, difference of the two integers (\a ul_a - \a ul_b).
+ * The steps performed by the function are as follows:
+ * -# Check if the subtraction would result in an underflow by comparing the first
+ *    parameter with the second.
+ * -# If the first parameter is less than the second, return false indicating
+ *    an underflow.
+ * -# Otherwise, subtract the second parameter from the first and store the result
+ *    in the output parameter.
+ * -# Return true indicating successful subtraction without underflow.
+ *
+ * @return True if the subtraction did not underflow, otherwise false.
+ */
+static inline bool nvgpu_safe_sub_u64_return(u64 ul_a, u64 ul_b, u64 *result)
+{
+	if (ul_a < ul_b) {
+		return false;
+	} else {
+		*result = ul_a - ul_b;
+		return true;
+	}
+}
+
+/**
+ * @brief Subtracts two unsigned 64-bit integers with underflow protection.
+ *
+ * @param ul_a [in]	The minuend in the subtraction.
+ * @param ul_b [in]	The subtrahend in the subtraction.
+ *
+ * This function attempts to subtract the second unsigned 64-bit integer from the
+ * first with a check for underflow. If an underflow occurs, the function triggers
+ * a bug report and returns zero. If no underflow occurs, it returns the result of
+ * the subtraction.
+ *
+ * The steps performed by the function are as follows:
+ * -# Initialize a result variable to zero.
+ * -# Call 'nvgpu_safe_sub_u64_return()' to attempt the subtraction and check for
+ *    underflow.
+ * -# If 'nvgpu_safe_sub_u64_return()' returns false, indicating an underflow,
+ *    trigger a bug report using 'BUG()' and return zero.
+ * -# If no underflow occurs, return the result of the subtraction.
+ *
+ * @return The result of the subtraction if no underflow occurs, otherwise zero.
  */
 static inline u64 nvgpu_safe_sub_u64(u64 ul_a, u64 ul_b)
 {
-	if (ul_a < ul_b) {
+	u64 result = 0U;
+
+	if (nvgpu_safe_sub_u64_return(ul_a, ul_b, &result) == false) {
 		BUG();
 		return 0U;
 	} else {
-		return ul_a - ul_b;
+		return result;
 	}
 }
 

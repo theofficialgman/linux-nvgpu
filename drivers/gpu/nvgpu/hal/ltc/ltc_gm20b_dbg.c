@@ -1,7 +1,7 @@
 /*
  * GM20B L2
  *
- * Copyright (c) 2014-2020 NVIDIA CORPORATION.  All rights reserved.
+ * Copyright (c) 2014-2026 NVIDIA CORPORATION.  All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),
@@ -62,9 +62,21 @@ bool gm20b_ltc_is_ltcn_ltss_addr(struct gk20a *g, u32 addr)
 {
 	u32 lts_shared_base = ltc_ltc0_ltss_v();
 	u32 lts_stride = nvgpu_get_litter_value(g, GPU_LIT_LTS_STRIDE);
-	u32 addr_mask = nvgpu_get_litter_value(g, GPU_LIT_LTC_STRIDE) - 1U;
-	u32 base_offset = lts_shared_base & addr_mask;
-	u32 end_offset = nvgpu_safe_add_u32(base_offset, lts_stride);
+	u32 addr_mask;
+	u32 base_offset;
+	u32 end_offset;
+
+	if (nvgpu_safe_sub_u32_return(nvgpu_get_litter_value(g, GPU_LIT_LTC_STRIDE), 1U, &addr_mask) == false) {
+		nvgpu_err(g, "buffer underflow");
+		return false;
+	}
+
+	base_offset = lts_shared_base & addr_mask;
+
+	if (nvgpu_safe_add_u32_return(base_offset, lts_stride, &end_offset) == false) {
+		nvgpu_err(g, "buffer overflow");
+		return false;
+	}
 
 	return (!gm20b_ltc_is_ltcs_ltss_addr(g, addr)) &&
 		((addr & addr_mask) >= base_offset) &&

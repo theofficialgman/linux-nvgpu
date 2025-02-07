@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2019-2022, NVIDIA CORPORATION.  All rights reserved.
+ * Copyright (c) 2019-2026, NVIDIA CORPORATION.  All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),
@@ -441,7 +441,7 @@ struct gops_ltc {
 	u32 (*pri_is_lts_tstg_addr)(struct gk20a *g, u32 addr);
 	int (*set_l2_sector_promotion)(struct gk20a *g, struct nvgpu_tsg *tsg,
 			u32 policy);
-	u32 (*pri_shared_addr)(struct gk20a *g, u32 addr);
+	int (*pri_shared_addr)(struct gk20a *g, u32 addr, u32 *ltc_shared_addr);
 #endif
 	/** @endcond DOXYGEN_SHOULD_SKIP_THIS */
 
