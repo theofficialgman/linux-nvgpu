@@ -73,6 +73,30 @@ static inline bool nvgpu_safe_add_u32_return(u32 ui_a, u32 ui_b, u32 *result)
 }
 
 /**
+ * @brief Add two u64 values and check for overflow.
+ *
+ * @param ui_a [in]	Addend value for adding.
+ * @param ui_b [in]	Addend value for adding.
+ * @param result [out]  Pointer to output value.
+ *
+ * Adds the two u64 (unsigned 64 bit) values unless the result will overflow a
+ * u64. Overflow will happen if the difference between ULONG_MAX (the max number
+ * representable with 64 bits) and one addend is less than the other addend.
+ * Return false in such a case else return true with sum.
+ *
+ * @return true If no overflow or false if overflow. .
+ */
+static inline bool nvgpu_safe_add_u64_return(u64 ul_a, u64 ul_b, u64 *result)
+{
+	if ((ULONG_MAX - ul_a) < ul_b) {
+		return false;
+	} else {
+		*result = ul_a + ul_b;
+		return true;
+	}
+}
+
+/**
  * @brief Multiply two u32 values and check for overflow.
  *
  * @param ui_a [in]	Value of multiplicand.
@@ -193,11 +217,13 @@ static inline s32 nvgpu_safe_add_s32(s32 si_a, s32 si_b)
  */
 static inline u64 nvgpu_safe_add_u64(u64 ul_a, u64 ul_b)
 {
-	if ((ULONG_MAX - ul_a) < ul_b) {
+	u64 result = 0UL;
+
+	if (nvgpu_safe_add_u64_return(ul_a, ul_b, &result) == false) {
 		BUG();
 		return 0U;
 	} else {
-		return ul_a + ul_b;
+		return result;
 	}
 }
 
