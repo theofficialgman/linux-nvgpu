@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2017-2022, NVIDIA CORPORATION.  All rights reserved.
+ * Copyright (c) 2017-2026, NVIDIA CORPORATION.  All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),
@@ -141,16 +141,19 @@ static int nvgpu_vm_area_alloc_memory(struct nvgpu_allocator *vma, u64 our_addr,
 			u64 *vaddr_start_ptr)
 {
 	u64 vaddr_start = 0;
+	u64 va_size;
+
+	if (nvgpu_safe_mult_u64_return(pages, (u64)page_size, &va_size) == false) {
+		return -EINVAL;
+	}
 
 	if ((flags & NVGPU_VM_AREA_ALLOC_FIXED_OFFSET) != 0U) {
 		vaddr_start = nvgpu_alloc_fixed(vma, our_addr,
-						pages *
-						(u64)page_size,
+						va_size,
 						page_size);
 	} else {
 		vaddr_start = nvgpu_alloc_pte(vma,
-					      pages *
-					      (u64)page_size,
+					      va_size,
 					      page_size);
 	}
 
