@@ -27,6 +27,7 @@ ccflags-y += -Wextra -Wno-unused-parameter -Wno-missing-field-initializers
 ccflags-y += $(call cc-disable-warning, maybe-uninitialized)
 ccflags-y += $(call cc-disable-warning, unused-but-set-variable)
 ccflags-y += $(call cc-disable-warning, pointer-sign)
+ccflags-y += $(call cc-disable-warning, sign-compare)
 ccflags-y += $(call cc-disable-warning, stringop-truncation)
 endif
 
