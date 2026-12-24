@@ -24,6 +24,8 @@
 #include <linux/ww_mutex.h>
 #endif
 #include <linux/fs.h>
+#include <linux/module.h>
+#include <linux/slab.h>
 #include <linux/scatterlist.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 18, 0)
 #include <linux/iosys-map.h>
@@ -124,11 +126,81 @@ static void gk20a_dma_buf_unlock(struct dma_buf *dmabuf)
 #endif
 }
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
+/*
+ * The 4.9 nvmap recognizes its own dma-bufs by comparing dma_buf->ops, so
+ * overriding ops makes nvmap reject the buffer afterwards (e.g. in cache
+ * maintenance, which then silently leaves stale CPU cache lines). Use the
+ * exporter's drvdata support, if it has any, instead of overriding ops.
+ *
+ * nvmap ties the drvdata to the nvmap handle, which can outlive the dma-buf:
+ * priv->dmabuf must not be dereferenced for such privs.
+ */
+static void nvgpu_dma_buf_native_destroy(void *data)
+{
+	struct gk20a_dmabuf_priv *priv = data;
+
+	if (priv->g != NULL) {
+		struct nvgpu_os_linux *l = nvgpu_os_linux_from_gk20a(priv->g);
+
+		nvgpu_mutex_acquire(&l->dmabuf_priv_list_lock);
+		gk20a_mm_delete_priv(priv);
+		nvgpu_mutex_release(&l->dmabuf_priv_list_lock);
+	} else {
+		/* Contents were already released by driver removal. */
+		kfree(priv);
+	}
+
+	module_put(THIS_MODULE);
+}
+
+static bool gk20a_dma_buf_set_native_drvdata(struct dma_buf *dmabuf,
+		struct device *device, struct gk20a_dmabuf_priv *priv)
+{
+	/* The exporter keeps a pointer to our destroy callback. */
+	__module_get(THIS_MODULE);
+	priv->native_drvdata = true;
+	if (dma_buf_set_drvdata(dmabuf, device, priv,
+				nvgpu_dma_buf_native_destroy) == 0)
+		return true;
+
+	priv->native_drvdata = false;
+	module_put(THIS_MODULE);
+	return false;
+}
+
+static struct gk20a_dmabuf_priv *gk20a_dma_buf_get_native_drvdata(
+		struct dma_buf *dmabuf, struct device *device)
+{
+	struct gk20a_dmabuf_priv *priv = dma_buf_get_drvdata(dmabuf, device);
+
+	if (IS_ERR_OR_NULL(priv) || priv->g == NULL)
+		return NULL;
+
+	return priv;
+}
+#else
+static bool gk20a_dma_buf_set_native_drvdata(struct dma_buf *dmabuf,
+		struct device *device, struct gk20a_dmabuf_priv *priv)
+{
+	return false;
+}
+
+static struct gk20a_dmabuf_priv *gk20a_dma_buf_get_native_drvdata(
+		struct dma_buf *dmabuf, struct device *device)
+{
+	return NULL;
+}
+#endif
+
 /* This function must be called with priv->lock held */
 static int gk20a_dma_buf_set_drvdata(struct dma_buf *dmabuf, struct device *device,
 			struct gk20a_dmabuf_priv *priv)
 {
 	priv->dmabuf = dmabuf;
+
+	if (gk20a_dma_buf_set_native_drvdata(dmabuf, device, priv))
+		return 0;
 
 	gk20a_dma_buf_lock(dmabuf);
 	priv->previous_ops = dmabuf->ops;
@@ -154,6 +226,10 @@ struct gk20a_dmabuf_priv *gk20a_dma_buf_get_drvdata(
 		struct dma_buf *dmabuf, struct device *device)
 {
 	struct gk20a_dmabuf_priv *priv = NULL;
+
+	priv = gk20a_dma_buf_get_native_drvdata(dmabuf, device);
+	if (priv != NULL)
+		return priv;
 
 	gk20a_dma_buf_lock(dmabuf);
 	if (dmabuf->ops->release == nvgpu_dma_buf_release) {
@@ -235,9 +311,11 @@ void gk20a_mm_delete_priv(struct gk20a_dmabuf_priv *priv)
 	}
 
 	/* The original pointer to dma_buf_ops is always put back here*/
-	gk20a_dma_buf_lock(dmabuf);
-	dmabuf->ops = priv->previous_ops;
-	gk20a_dma_buf_unlock(dmabuf);
+	if (!priv->native_drvdata) {
+		gk20a_dma_buf_lock(dmabuf);
+		dmabuf->ops = priv->previous_ops;
+		gk20a_dma_buf_unlock(dmabuf);
+	}
 
 	/* Remove this entry from the global tracking list */
 	nvgpu_list_del(&priv->list);
@@ -249,6 +327,31 @@ void gk20a_mm_delete_priv(struct gk20a_dmabuf_priv *priv)
 	nvgpu_kfree(g, priv);
 }
 
+/* Move everything owned by @priv to @to, leaving @priv inert (g == NULL). */
+static void gk20a_dmabuf_priv_detach(struct gk20a_dmabuf_priv *priv,
+		struct gk20a_dmabuf_priv *to)
+{
+	struct gk20a_buffer_state *s, *s_tmp;
+
+	to->g = priv->g;
+	to->native_drvdata = true;
+	to->comptag_allocator = priv->comptag_allocator;
+	to->comptags = priv->comptags;
+	to->metadata_blob = priv->metadata_blob;
+	nvgpu_init_list_node(&to->states);
+	nvgpu_init_list_node(&to->list);
+
+	nvgpu_list_for_each_entry_safe(s, s_tmp, &priv->states,
+				gk20a_buffer_state, list) {
+		nvgpu_list_del(&s->list);
+		nvgpu_list_add_tail(&s->list, &to->states);
+	}
+
+	nvgpu_list_del(&priv->list);
+	priv->metadata_blob = NULL;
+	priv->g = NULL;
+}
+
 void gk20a_dma_buf_priv_list_clear(struct nvgpu_os_linux *l)
 {
 	struct gk20a_dmabuf_priv *priv, *priv_next;
@@ -256,6 +359,21 @@ void gk20a_dma_buf_priv_list_clear(struct nvgpu_os_linux *l)
 	nvgpu_mutex_acquire(&l->dmabuf_priv_list_lock);
 	nvgpu_list_for_each_entry_safe(priv, priv_next, &l->dmabuf_priv_list,
 				gk20a_dmabuf_priv, list) {
+		if (priv->native_drvdata) {
+			struct gk20a_dmabuf_priv *husk;
+
+			/*
+			 * The exporter still references priv and frees it via
+			 * nvgpu_dma_buf_native_destroy(). Move the contents to
+			 * a temporary so that only an inert husk stays behind.
+			 */
+			husk = nvgpu_kzalloc(priv->g, sizeof(*husk));
+			if (husk == NULL)
+				continue;
+			gk20a_dmabuf_priv_detach(priv, husk);
+			gk20a_mm_delete_priv(husk);
+			continue;
+		}
 		gk20a_mm_delete_priv(priv);
 	}
 	nvgpu_mutex_release(&l->dmabuf_priv_list_lock);
@@ -268,6 +386,9 @@ int gk20a_dmabuf_alloc_or_get_drvdata(struct dma_buf *dmabuf, struct device *dev
 	struct nvgpu_os_linux *l = nvgpu_os_linux_from_gk20a(g);
 	struct gk20a_dmabuf_priv *priv;
 	int err = 0;
+
+	/* Serialize lookup and creation, two mappers must share one priv. */
+	nvgpu_mutex_acquire(&l->dmabuf_priv_list_lock);
 
 	priv = gk20a_dma_buf_get_drvdata(dmabuf, dev);
 	if (priv) {
@@ -297,13 +418,12 @@ int gk20a_dmabuf_alloc_or_get_drvdata(struct dma_buf *dmabuf, struct device *dev
 	nvgpu_mutex_release(&priv->lock);
 
 	/* Append this priv to the global tracker */
-	nvgpu_mutex_acquire(&l->dmabuf_priv_list_lock);
 	nvgpu_list_add_tail(&l->dmabuf_priv_list, &priv->list);
-	nvgpu_mutex_release(&l->dmabuf_priv_list_lock);
 
 	*priv_ptr = priv;
 
 out:
+	nvgpu_mutex_release(&l->dmabuf_priv_list_lock);
 	return err;
 }
 

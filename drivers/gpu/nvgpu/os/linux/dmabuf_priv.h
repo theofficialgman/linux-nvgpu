@@ -97,6 +97,11 @@ struct gk20a_dmabuf_priv {
 	struct dma_buf_ops local_ops;
 	/* Store a copy of the original ops for later restoration */
 	const struct dma_buf_ops *previous_ops;
+	/*
+	 * Set when the exporter stores this priv through the downstream 4.9
+	 * dma_buf_set_drvdata() API. dma_buf->ops is left untouched then.
+	 */
+	bool native_drvdata;
 
 	/* list node for tracking the dmabuf_priv instances per gpu */
 	struct nvgpu_list_node list;
