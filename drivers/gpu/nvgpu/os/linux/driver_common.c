@@ -86,6 +86,7 @@ void nvgpu_read_devfreq_timer(struct gk20a *g)
 	if (ret != 0) {
 		nvgpu_log_info(g, "GPU devfreq monitor uses default timer");
 	} else {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
 		if (strncmp(timer, "deferrable",
 					sizeof("deferrable") - 1) == 0) {
 			g->scale_profile->devfreq_profile.timer =
@@ -98,6 +99,9 @@ void nvgpu_read_devfreq_timer(struct gk20a *g)
 			nvgpu_err(g, "dt specified "
 				"invalid devfreq timer for GPU: %s", timer);
 		}
+#else
+		nvgpu_warn(g, "devfreq-timer '%s' ignored on this kernel", timer);
+#endif
 	}
 }
 

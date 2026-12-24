@@ -41,7 +41,14 @@
 #include <dt-bindings/soc/gp10b-fuse.h>
 #include <dt-bindings/soc/gv11b-fuse.h>
 
+#include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0)
 #include <dt-bindings/soc/ga10b-fuse.h>
+#else
+#define GA10B_FUSE_OPT_GPC_DISABLE	0x288
+#define GA10B_FUSE_OPT_FBP_DISABLE	0xb70
+#define GA10B_FUSE_OPT_TPC_DISABLE	0x30c
+#endif
 
 #include <soc/tegra/fuse.h>
 #endif /* CONFIG_NVGPU_TEGRA_FUSE */

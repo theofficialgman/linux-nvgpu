@@ -14,6 +14,7 @@
 #include <nvgpu/vpr.h>
 
 #include <linux/init.h>
+#include <linux/version.h>
 
 #if NVGPU_VPR_RESIZE_SUPPORTED
 #include <linux/platform/tegra/common.h>
@@ -22,7 +23,11 @@
 bool nvgpu_is_vpr_resize_enabled(void)
 {
 #if NVGPU_VPR_RESIZE_SUPPORTED
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
+	return tegra_is_vpr_resize_supported();
+#else
 	return tegra_is_vpr_resize_enabled();
+#endif
 #else
 	return false;
 #endif
