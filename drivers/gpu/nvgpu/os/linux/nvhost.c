@@ -28,6 +28,7 @@
 #include <nvgpu/dma.h>
 
 #include "nvhost_priv.h"
+#include "compat_k49.h"
 
 #include "os_linux.h"
 #include "module.h"
