@@ -146,6 +146,16 @@ ifeq ($(CONFIG_TRACING),y)
 #CONFIG_GK20A_TRACE_PRINTK := y
 endif
 
+# The r32 4.9 kernel names the downstream memory controller driver
+# CONFIG_TEGRA_MC. Without this the MC flush and railgate sequences are
+# silently compiled out.
+ifeq ($(VERSION),4)
+ifeq ($(CONFIG_TEGRA_MC),y)
+CONFIG_NV_TEGRA_MC := y
+ccflags-y += -DCONFIG_NV_TEGRA_MC
+endif
+endif
+
 # Use tegra_alloc_fd() for allocating dma_buf fds. This allocates
 # the fds above 1024 which exempts them from counting against process
 # fd limit.

@@ -72,6 +72,24 @@
 #include "hal/clk/clk_gm20b.h"
 
 #include "scale.h"
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
+#include <soc/tegra/pmc.h>
+
+#define PMC_GPU_RG_CNTRL_0		0x2d4
+
+static inline u32 tegra_pmc_gpu_clamp_enable(void)
+{
+	tegra_pmc_writel_relaxed(0x1, PMC_GPU_RG_CNTRL_0);
+	return tegra_pmc_readl(PMC_GPU_RG_CNTRL_0);
+}
+
+static inline u32 tegra_pmc_gpu_clamp_disable(void)
+{
+	tegra_pmc_writel_relaxed(0, PMC_GPU_RG_CNTRL_0);
+	return tegra_pmc_readl(PMC_GPU_RG_CNTRL_0);
+}
+#endif
 #include "platform_gk20a.h"
 #include "clk.h"
 #include "os_linux.h"
@@ -413,7 +431,7 @@ static int gm20b_tegra_railgate(struct device *dev)
 	return 0;
 
 #else
-	ret = -ENOTSUP;
+	ret = -EOPNOTSUPP;
 #endif /* CONFIG_NV_TEGRA_MC */
 
 err_power_off:
