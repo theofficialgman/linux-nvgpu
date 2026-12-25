@@ -20,6 +20,7 @@
 #include <linux/uaccess.h>
 #include <linux/poll.h>
 #include <uapi/linux/nvgpu.h>
+#include <uapi/linux/nvgpu-r36.h>
 #include <linux/anon_inodes.h>
 
 #include <nvgpu/kmem.h>
@@ -795,7 +796,7 @@ long nvgpu_ioctl_tsg_dev_ioctl(struct file *filp, unsigned int cmd,
 
 	if ((_IOC_TYPE(cmd) != NVGPU_TSG_IOCTL_MAGIC) ||
 	    (_IOC_NR(cmd) == 0) ||
-	    (_IOC_NR(cmd) > NVGPU_TSG_IOCTL_LAST) ||
+	    (_IOC_NR(cmd) > NVGPU_R36_TSG_IOCTL_LAST) ||
 	    (_IOC_SIZE(cmd) > NVGPU_TSG_IOCTL_MAX_ARG_SIZE))
 		return -EINVAL;
 
@@ -983,6 +984,16 @@ long nvgpu_ioctl_tsg_dev_ioctl(struct file *filp, unsigned int cmd,
 				(struct nvgpu_tsg_set_l2_sector_promotion_args *)buf);
 		break;
 		}
+
+	case NVGPU_R36_TSG_IOCTL_CREATE_SUBCONTEXT:
+	case NVGPU_R36_TSG_IOCTL_DELETE_SUBCONTEXT:
+		/*
+		 * CUDA r36 always calls these. Like NVIDIA's r36 driver, do
+		 * nothing on chips without subcontexts.
+		 */
+		if (nvgpu_is_enabled(g, NVGPU_SUPPORT_TSG_SUBCONTEXTS))
+			err = -ENOTTY;
+		break;
 
 	default:
 		nvgpu_err(g, "unrecognized tsg gpu ioctl cmd: 0x%x",

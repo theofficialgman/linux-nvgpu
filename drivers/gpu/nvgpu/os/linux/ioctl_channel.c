@@ -22,6 +22,7 @@
 #include <linux/dma-buf.h>
 #include <linux/poll.h>
 #include <uapi/linux/nvgpu.h>
+#include <uapi/linux/nvgpu-r36.h>
 
 #include <nvgpu/semaphore.h>
 #include <nvgpu/timers.h>
@@ -1180,7 +1181,7 @@ long gk20a_channel_ioctl(struct file *filp,
 	struct channel_priv *priv = filp->private_data;
 	struct nvgpu_channel *ch = priv->c;
 	struct device *dev = dev_from_gk20a(ch->g);
-	u8 buf[NVGPU_IOCTL_CHANNEL_MAX_ARG_SIZE] = {0};
+	u8 buf[sizeof(struct nvgpu_r36_channel_setup_bind_args)] = {0};
 	int err = 0;
 	struct gk20a *g = ch->g;
 	u32 gpu_instance_id, gr_instance_id;
@@ -1190,8 +1191,10 @@ long gk20a_channel_ioctl(struct file *filp,
 	if ((_IOC_TYPE(cmd) != NVGPU_IOCTL_MAGIC) ||
 		(_IOC_NR(cmd) == 0) ||
 		(_IOC_NR(cmd) > NVGPU_IOCTL_CHANNEL_LAST) ||
-		(_IOC_SIZE(cmd) > NVGPU_IOCTL_CHANNEL_MAX_ARG_SIZE))
+		(_IOC_SIZE(cmd) > sizeof(buf)))
 		return -EINVAL;
+
+	BUILD_BUG_ON(sizeof(buf) < NVGPU_IOCTL_CHANNEL_MAX_ARG_SIZE);
 
 	if (_IOC_DIR(cmd) & _IOC_WRITE) {
 		if (copy_from_user(buf, (void __user *)arg, _IOC_SIZE(cmd)))
@@ -1260,6 +1263,28 @@ long gk20a_channel_ioctl(struct file *filp,
 		gk20a_idle(ch->g);
 		break;
 	}
+	case NVGPU_R36_IOCTL_CHANNEL_SETUP_BIND:
+	{
+		struct nvgpu_r36_channel_setup_bind_args *r36_args =
+			(struct nvgpu_r36_channel_setup_bind_args *)buf;
+
+		BUILD_BUG_ON(offsetof(struct nvgpu_r36_channel_setup_bind_args,
+					gpfifo_gpu_va) !=
+			     offsetof(struct nvgpu_channel_setup_bind_args,
+					reserved));
+
+		/* Needs a chip that can map usermode registers to the GPU */
+		if ((r36_args->flags &
+		     NVGPU_R36_CHANNEL_SETUP_BIND_FLAGS_USERMODE_GPU_MAP_RESOURCES) != 0U) {
+			err = -EINVAL;
+			break;
+		}
+		r36_args->gpfifo_gpu_va = 0ULL;
+		r36_args->userd_gpu_va = 0ULL;
+		r36_args->usermode_mmio_gpu_va = 0ULL;
+	}
+		/* the rest matches the r35 layout */
+		/* fall through */
 	case NVGPU_IOCTL_CHANNEL_SETUP_BIND:
 	{
 		struct nvgpu_channel_setup_bind_args *channel_setup_bind_args =

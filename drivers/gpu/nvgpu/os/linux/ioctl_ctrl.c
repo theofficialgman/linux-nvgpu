@@ -20,6 +20,7 @@
 #include <linux/anon_inodes.h>
 #include <linux/fs.h>
 #include <uapi/linux/nvgpu.h>
+#include <uapi/linux/nvgpu-r36.h>
 #include <nvgpu/pmu/clk/clk.h>
 
 #include <nvgpu/bitops.h>
@@ -87,6 +88,11 @@ struct gk20a_ctrl_priv {
 	struct nvgpu_clk_session *clk_session;
 	struct nvgpu_cdev *cdev;
 
+	/* Unique for the life of the driver; reported to r36 userspace */
+	u64 device_instance_id;
+	/* GET_CHARACTERISTICS was last called with the r36 layout */
+	bool r36_layout;
+
 	struct nvgpu_list_node list;
 	struct {
 		struct vm_area_struct *vma;
@@ -115,6 +121,7 @@ static u32 gk20a_as_translate_as_alloc_flags(struct gk20a *g, u32 flags)
 
 int gk20a_ctrl_dev_open(struct inode *inode, struct file *filp)
 {
+	static atomic64_t device_instance_id = ATOMIC64_INIT(0);
 	struct nvgpu_os_linux *l;
 	struct gk20a *g;
 	struct gk20a_ctrl_priv *priv;
@@ -140,6 +147,8 @@ int gk20a_ctrl_dev_open(struct inode *inode, struct file *filp)
 	filp->private_data = priv;
 	priv->dev = dev_from_gk20a(g);
 	priv->cdev = cdev;
+	priv->device_instance_id =
+		(u64)atomic64_inc_return(&device_instance_id);
 	/*
 	 * We dont close the arbiter fd's after driver teardown to support
 	 * GPU_LOST events, so we store g here, instead of dereferencing the
@@ -356,7 +365,38 @@ static void nvgpu_set_preemption_mode_flags(struct gk20a *g,
 			default_compute_preempt_mode);
 }
 
+/*
+ * Write the characteristics in the r36 layout: numa_domain_id and padding are
+ * inserted after num_gpc and device_instance_id is appended. The r36 libraries
+ * refuse to open the device unless the calls they need are reported.
+ */
+static int gk20a_ctrl_copy_characteristics_r36(struct gk20a_ctrl_priv *priv,
+		struct nvgpu_gpu_characteristics *gpu, void __user *out)
+{
+	const size_t head = offsetof(struct nvgpu_gpu_characteristics,
+				L2_cache_size);
+	const s32 numa[2] = { -1, 0 };
+
+	BUILD_BUG_ON(offsetof(struct nvgpu_gpu_characteristics,
+				L2_cache_size) != 16);
+	BUILD_BUG_ON(NVGPU_R36_CHARACTERISTICS_SIZE != 328U);
+
+	gpu->gpu_ioctl_nr_last = NVGPU_R36_GPU_IOCTL_LAST;
+	gpu->tsg_ioctl_nr_last = NVGPU_R36_TSG_IOCTL_LAST;
+
+	if (copy_to_user(out, gpu, head) ||
+	    copy_to_user(out + head, numa, sizeof(numa)) ||
+	    copy_to_user(out + head + sizeof(numa), (u8 *)gpu + head,
+			sizeof(*gpu) - head) ||
+	    copy_to_user(out + sizeof(*gpu) + sizeof(numa),
+			&priv->device_instance_id, sizeof(u64)))
+		return -EFAULT;
+
+	return 0;
+}
+
 static long gk20a_ctrl_ioctl_gpu_characteristics(
+		struct gk20a_ctrl_priv *priv,
 		struct gk20a *g, u32 gpu_instance_id, struct nvgpu_gr_config *gr_config,
 		struct nvgpu_gpu_get_characteristics *request)
 {
@@ -537,6 +577,16 @@ static long gk20a_ctrl_ioctl_gpu_characteristics(
 
 	gpu.max_gpfifo_entries = rounddown_pow_of_two(U32_MAX /
 					nvgpu_get_gpfifo_entry_size());
+
+	priv->r36_layout = request->gpu_characteristics_buf_size ==
+				NVGPU_R36_CHARACTERISTICS_SIZE;
+	if (priv->r36_layout) {
+		err = gk20a_ctrl_copy_characteristics_r36(priv, &gpu,
+				(void __user *)(uintptr_t)
+				request->gpu_characteristics_buf_addr);
+		gk20a_idle(g);
+		return err;
+	}
 
 	if (request->gpu_characteristics_buf_size > 0) {
 		size_t write_size = sizeof(gpu);
@@ -720,6 +770,45 @@ clean_up_file:
 clean_up:
 	put_unused_fd(fd);
 	return err;
+}
+
+static int gk20a_ctrl_open_tsg_r36(struct gk20a *g, struct nvgpu_cdev *cdev,
+			       struct nvgpu_r36_gpu_open_tsg_args *args)
+{
+	struct nvgpu_gpu_open_tsg_args r35_args = { 0 };
+	int err;
+
+	/* TSG sharing between processes is not supported */
+	if (args->flags != 0U || args->source_device_instance_id != 0ULL ||
+	    args->share_token != 0ULL)
+		return -EINVAL;
+
+	err = gk20a_ctrl_open_tsg(g, cdev, &r35_args);
+	args->tsg_fd = r35_args.tsg_fd;
+
+	return err;
+}
+
+static int gk20a_ctrl_get_gpc_map_r36(struct gk20a *g,
+		struct nvgpu_gr_config *gr_config, u32 gr_instance_id,
+		bool physical, struct nvgpu_r36_gpu_get_gpc_map_args *args)
+{
+	u32 __user *out = (u32 __user *)(uintptr_t)args->map_buf_addr;
+	u32 gpc_count = nvgpu_gr_config_get_gpc_count(gr_config);
+	u32 i, id;
+
+	if (args->map_buf_size != sizeof(u32) * gpc_count)
+		return -EINVAL;
+
+	for (i = 0U; i < gpc_count; i++) {
+		id = physical ?
+			nvgpu_grmgr_get_gr_gpc_phys_id(g, gr_instance_id, i) :
+			nvgpu_grmgr_get_gr_gpc_logical_id(g, gr_instance_id, i);
+		if (put_user(id, out + i))
+			return -EFAULT;
+	}
+
+	return 0;
 }
 
 static int gk20a_ctrl_get_tpc_masks(struct gk20a *g, struct nvgpu_gr_config *gr_config,
@@ -1060,6 +1149,43 @@ static int gk20a_ctrl_vsm_mapping(struct gk20a *g,
 	nvgpu_kfree(g, vsms_buf);
 
 	return err;
+}
+
+static int gk20a_ctrl_vsm_mapping_r36(struct gk20a *g,
+		struct nvgpu_gr_config *gr_config, struct nvgpu_gpu_vsms_mapping *args)
+{
+	struct nvgpu_r36_gpu_vsms_mapping_entry __user *out =
+		(struct nvgpu_r36_gpu_vsms_mapping_entry __user *)
+			(uintptr_t)args->vsms_map_buf_addr;
+	u32 no_of_sm = nvgpu_gr_config_get_no_of_sm(gr_config);
+	u32 i;
+
+	for (i = 0; i < no_of_sm; i++) {
+		struct nvgpu_sm_info *sm_info =
+			nvgpu_gr_config_get_sm_info(gr_config, i);
+		u32 gpc = nvgpu_gr_config_get_sm_info_gpc_index(sm_info);
+		u32 tpc = nvgpu_gr_config_get_sm_info_tpc_index(sm_info);
+		struct nvgpu_r36_gpu_vsms_mapping_entry entry;
+
+		if (g->ops.gr.init.get_nonpes_aware_tpc)
+			tpc = g->ops.gr.init.get_nonpes_aware_tpc(g, gpc, tpc,
+					gr_config);
+
+		entry.gpc_logical_index = (u8)gpc;
+		/* Virtual GPCs only exist on chips newer than r35 supports */
+		entry.gpc_virtual_index = (u8)gpc;
+		entry.tpc_local_logical_index = (u8)tpc;
+		entry.tpc_global_logical_index = (u8)
+			nvgpu_gr_config_get_sm_info_global_tpc_index(sm_info);
+		entry.sm_local_id = (u8)
+			nvgpu_gr_config_get_sm_info_sm_index(sm_info);
+		entry.tpc_migratable_index = (u8)tpc;
+
+		if (copy_to_user(out + i, &entry, sizeof(entry)))
+			return -EFAULT;
+	}
+
+	return 0;
 }
 
 static int nvgpu_gpu_get_cpu_time_correlation_info(
@@ -2250,7 +2376,7 @@ long gk20a_ctrl_dev_ioctl(struct file *filp, unsigned int cmd, unsigned long arg
 
 	if ((_IOC_TYPE(cmd) != NVGPU_GPU_IOCTL_MAGIC) ||
 		(_IOC_NR(cmd) == 0) ||
-		(_IOC_NR(cmd) > NVGPU_GPU_IOCTL_LAST) ||
+		(_IOC_NR(cmd) > NVGPU_R36_GPU_IOCTL_LAST) ||
 		(_IOC_SIZE(cmd) > NVGPU_GPU_IOCTL_MAX_ARG_SIZE))
 		return -EINVAL;
 
@@ -2414,7 +2540,7 @@ long gk20a_ctrl_dev_ioctl(struct file *filp, unsigned int cmd, unsigned long arg
 		break;
 #endif /* CONFIG_NVGPU_GRAPHICS */
 	case NVGPU_GPU_IOCTL_GET_CHARACTERISTICS:
-		err = gk20a_ctrl_ioctl_gpu_characteristics(g, gpu_instance_id, gr_config,
+		err = gk20a_ctrl_ioctl_gpu_characteristics(priv, g, gpu_instance_id, gr_config,
 			(struct nvgpu_gpu_get_characteristics *)buf);
 		break;
 	case NVGPU_GPU_IOCTL_PREPARE_COMPRESSIBLE_READ:
@@ -2432,6 +2558,16 @@ long gk20a_ctrl_dev_ioctl(struct file *filp, unsigned int cmd, unsigned long arg
 	case NVGPU_GPU_IOCTL_OPEN_TSG:
 		err = gk20a_ctrl_open_tsg(g, priv->cdev,
 			(struct nvgpu_gpu_open_tsg_args *)buf);
+		break;
+	case NVGPU_R36_GPU_IOCTL_OPEN_TSG:
+		err = gk20a_ctrl_open_tsg_r36(g, priv->cdev,
+			(struct nvgpu_r36_gpu_open_tsg_args *)buf);
+		break;
+	case NVGPU_R36_GPU_IOCTL_GET_GPC_LOCAL_TO_PHYSICAL_MAP:
+	case NVGPU_R36_GPU_IOCTL_GET_GPC_LOCAL_TO_LOGICAL_MAP:
+		err = gk20a_ctrl_get_gpc_map_r36(g, gr_config, gr_instance_id,
+			cmd == NVGPU_R36_GPU_IOCTL_GET_GPC_LOCAL_TO_PHYSICAL_MAP,
+			(struct nvgpu_r36_gpu_get_gpc_map_args *)buf);
 		break;
 	case NVGPU_GPU_IOCTL_GET_TPC_MASKS:
 		err = gk20a_ctrl_get_tpc_masks(g, gr_config,
@@ -2496,7 +2632,8 @@ long gk20a_ctrl_dev_ioctl(struct file *filp, unsigned int cmd, unsigned long arg
 			(struct nvgpu_gpu_num_vsms *)buf);
 		break;
 	case NVGPU_GPU_IOCTL_VSMS_MAPPING:
-		err = gk20a_ctrl_vsm_mapping(g, gr_config,
+		err = (priv->r36_layout ? gk20a_ctrl_vsm_mapping_r36 :
+				gk20a_ctrl_vsm_mapping)(g, gr_config,
 			(struct nvgpu_gpu_vsms_mapping *)buf);
 		break;
 

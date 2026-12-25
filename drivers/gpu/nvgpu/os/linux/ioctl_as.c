@@ -108,15 +108,13 @@ static int gk20a_as_ioctl_map_buffer_ex(
 
 	nvgpu_log_fn(g, " ");
 
-	/* unsupported, direct kind control must be used */
-	if (!(args->flags & NVGPU_AS_MAP_BUFFER_FLAGS_DIRECT_KIND_CTRL)) {
-		struct gk20a *g = as_share->vm->mm->g;
-		nvgpu_log_info(g, "Direct kind control must be requested");
-		return -EINVAL;
-	}
-
+	/*
+	 * Direct kind control is the only supported mode. r36 userspace no
+	 * longer sets the flag, so imply it.
+	 */
 	return nvgpu_vm_map_buffer(as_share->vm, args->dmabuf_fd,
-				   &args->offset, args->flags,
+				   &args->offset, args->flags |
+				   NVGPU_AS_MAP_BUFFER_FLAGS_DIRECT_KIND_CTRL,
 				   args->page_size,
 				   args->compr_kind,
 				   args->incompr_kind,
@@ -197,15 +195,10 @@ static int gk20a_as_ioctl_map_buffer_batch(
 			break;
 		}
 
-		if (map_args.flags &
-		    NVGPU_AS_MAP_BUFFER_FLAGS_DIRECT_KIND_CTRL) {
-			compressible_kind = map_args.compr_kind;
-			incompressible_kind = map_args.incompr_kind;
-		} else {
-			/* direct kind control must be used */
-			err = -EINVAL;
-			break;
-		}
+		/* implied, see gk20a_as_ioctl_map_buffer_ex() */
+		map_args.flags |= NVGPU_AS_MAP_BUFFER_FLAGS_DIRECT_KIND_CTRL;
+		compressible_kind = map_args.compr_kind;
+		incompressible_kind = map_args.incompr_kind;
 
 		err = nvgpu_vm_map_buffer(
 			as_share->vm, map_args.dmabuf_fd,

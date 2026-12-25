@@ -20,6 +20,7 @@
 #include <linux/uaccess.h>
 #include <linux/dma-buf.h>
 #include <uapi/linux/nvgpu.h>
+#include <uapi/linux/nvgpu-r36.h>
 
 #include <nvgpu/kmem.h>
 #include <nvgpu/log.h>
@@ -942,6 +943,7 @@ long nvgpu_prof_fops_ioctl(struct file *filp, unsigned int cmd,
 		break;
 
 	case NVGPU_PROFILER_IOCTL_FREE_PMA_STREAM:
+	case NVGPU_R36_PROFILER_IOCTL_FREE_PMA_STREAM:
 		err = nvgpu_prof_ioctl_free_pma_stream(prof_priv);
 		break;
 
